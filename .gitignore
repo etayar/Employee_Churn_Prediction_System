@@ -6,6 +6,3 @@ __pycache__/
 
 catboost_info/
 src/catboost_info/
-
-models/
-data/
