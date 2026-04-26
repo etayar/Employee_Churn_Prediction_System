@@ -1,0 +1,4 @@
+risk_group,row_index,predicted_probability
+high_risk,357,0.9360473098084094
+mid_risk,1341,0.33041163459353773
+low_risk,1111,0.014734380474788191

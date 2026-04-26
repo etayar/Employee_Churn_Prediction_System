@@ -1,6 +1,7 @@
 from pathlib import Path
-from itertools import product
 from datetime import datetime
+from itertools import product
+
 import joblib
 import numpy as np
 import pandas as pd
@@ -39,12 +40,16 @@ from src.preprocessing import (
     build_scaled_preprocessor,
     build_unscaled_preprocessor,
 )
-
 from src.param_grids import get_param_grid
+from src.learning_curves import (
+    save_sklearn_learning_curve_data,
+    save_catboost_learning_curve_data,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = PROJECT_ROOT / "models"
+LEARNING_CURVES_DIR = PROJECT_ROOT / "reports" / "learning_curves"
 
 
 def prepare_data():
@@ -96,7 +101,6 @@ def build_estimator(
         - "adasyn": use ADASYN inside training CV pipeline
     """
     if model_name == "catboost":
-        # CatBoost: native class balancing only in this implementation
         return CatBoostClassifier(
             loss_function="Logloss",
             verbose=0,
@@ -109,7 +113,7 @@ def build_estimator(
         model = LogisticRegression(
             random_state=42,
             class_weight="balanced" if imbalance_strategy == "class_weight" else None,
-            max_iter=1000
+            max_iter=1000,
         )
 
     elif model_name == "svm":
@@ -201,7 +205,9 @@ def get_cat_feature_indices(X: pd.DataFrame) -> list[int]:
     """
     Return categorical feature indices for CatBoost native categorical handling.
     """
-    categorical_cols = X.select_dtypes(include=["object", "category", "string"]).columns.tolist()
+    categorical_cols = X.select_dtypes(
+        include=["object", "category", "string"]
+    ).columns.tolist()
     return [X.columns.get_loc(col) for col in categorical_cols]
 
 
@@ -356,7 +362,9 @@ def evaluate_predictions(
         "roc_auc": roc_auc_score(y_true, y_proba),
         "pr_auc": average_precision_score(y_true, y_proba),
         "confusion_matrix": confusion_matrix(y_true, y_pred),
-        "classification_report": classification_report(y_true, y_pred, zero_division=0),
+        "classification_report": classification_report(
+            y_true, y_pred, zero_division=0
+        ),
     }
 
 
@@ -368,6 +376,7 @@ def compare_candidate_models(
 ):
     """
     Tune all candidate models and return their best results.
+    Learning-curve data is computed and saved for each model.
     """
     model_names = ["logistic", "svm", "random_forest", "catboost"]
     results = {}
@@ -396,12 +405,23 @@ def compare_candidate_models(
                 **result["best_params"],
             )
 
+            learning_curve_data_path = save_catboost_learning_curve_data(
+                best_params=result["best_params"],
+                X=X_train,
+                y=y_train,
+                model_name=model_name,
+                cat_feature_indices=cat_feature_indices,
+                save_dir=LEARNING_CURVES_DIR,
+                n_splits=5,
+            )
+
             results[model_name] = {
                 "imbalance_strategy": "catboost_auto_class_weights",
                 "best_params": result["best_params"],
                 "best_score": result["best_score"],
                 "cv_scores": result["best_cv_scores"],
                 "best_estimator": best_estimator,
+                "learning_curve_data_path": str(learning_curve_data_path),
             }
 
         else:
@@ -421,12 +441,23 @@ def compare_candidate_models(
                 refit_metric="pr_auc",
             )
 
+            learning_curve_data_path = save_sklearn_learning_curve_data(
+                estimator=result["best_estimator"],
+                X=X_train,
+                y=y_train,
+                model_name=model_name,
+                save_dir=LEARNING_CURVES_DIR,
+                scoring="average_precision",
+                n_splits=5,
+            )
+
             results[model_name] = {
                 "imbalance_strategy": imbalance_strategy,
                 "best_params": result["best_params"],
                 "best_score": result["best_score"],
                 "cv_results": result["cv_results"],
                 "best_estimator": result["best_estimator"],
+                "learning_curve_data_path": str(learning_curve_data_path),
             }
 
     return results
@@ -513,7 +544,7 @@ def save_model(artifact: dict, model_name: str, save_dir: Path) -> Path:
 
 
 if __name__ == "__main__":
-    imbalance_strategy = "adasyn"  # choose from: "class_weight", "smote", "adasyn"
+    imbalance_strategy = "adasyn"  # "class_weight", "smote", "adasyn"
     param_grid_config = "baseline"  # "baseline", "wider", "light"
 
     X_train, y_train, X_val, y_val, X_test, y_test = prepare_data()
@@ -530,6 +561,7 @@ if __name__ == "__main__":
     print(f"Imbalance strategy: {best_result['imbalance_strategy']}")
     print(f"Best CV score: {best_result['best_score']:.4f}")
     print(f"Best params: {best_result['best_params']}")
+    print(f"Learning curve data saved to: {best_result['learning_curve_data_path']}")
 
     best_model, best_threshold, threshold_score, val_metrics = fit_and_validate_best_model(
         best_model_name=best_model_name,
@@ -570,6 +602,7 @@ if __name__ == "__main__":
         "param_grid_config": param_grid_config,
         "validation_metrics": val_metrics,
         "test_metrics": test_metrics,
+        "learning_curve_data_path": best_result["learning_curve_data_path"],
     }
 
     save_path = save_model(

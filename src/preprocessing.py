@@ -60,5 +60,5 @@ def build_pipeline(preprocessor: ColumnTransformer, model) -> Pipeline:
 
 # Scaling before splitting is problematic because the scaling parameters are estimated using the full
 # dataset, including validation/test data. This causes data leakage and can make performance estimates
-# unrealistically optimistic. The correct procedure is to fit the scaler only on the training data and
+# unrealistically optimistic (better performance as a result of data leakage). The correct procedure is to fit the scaler only on the training data and
 # then transform the validation/test data with the same fitted scaler.
